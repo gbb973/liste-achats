@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Liste d'achats</title>
+<meta name="description" content="Liste d'achats du magasin : scanner les articles à racheter, valider les achats, suivre les articles introuvables.">
+<meta name="theme-color" content="#00875a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Achats">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#07130d);--ink:light-dark(#0b0b10,#e8f3ec);--mut:light-dark(#5b616b,#9fb3a7);--line:light-dark(#e3e6ea,#1d3328);--soft:light-dark(#eafaf2,#0e2419);--ok:#00875a;--buy:#e8650a;--bad:#d93636;--card:light-dark(#fff,#0b1c13)}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
+button,input,select{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 14px;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--ok);outline-offset:2px}
+.wrap{max-width:760px;margin:0 auto;padding:0 16px}
+.sub{color:var(--mut);font-size:13px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#top{background:var(--ok);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 0 16px;transition:background .2s}
+body.buy #top{background:var(--buy)}
+#top h1{margin:0;font-size:23px;line-height:1.1}
+#top .row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+#stat{font-size:14px;opacity:.95}
+#modes{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:12px;background:rgba(0,0,0,.18);padding:5px;border-radius:12px}
+#modes button{border:0;background:transparent;color:#fff;font-weight:600}
+#modes button[aria-pressed=true]{background:#fff;color:#0b0b10}
+#scanrow{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;margin-top:12px}
+#snap{background:#0b0b10;color:#fff;border:0;font-weight:700;padding:0 18px;min-height:56px}
+#q{width:100%;min-height:56px;border-radius:10px;border:0;padding:0 14px;background:#fff;color:#0b0b10}
+#hint{font-size:13px;margin-top:8px;opacity:.92}
+</style>
+<header id="top">
+ <div class="wrap">
+  <div class="row"><h1>Liste d'achats</h1><span id="stat">Chargement…</span></div>
+  <div id="modes" role="group" aria-label="Mode">
+   <button id="mAdd" aria-pressed="true">＋ Ajouter</button>
+   <button id="mBuy" aria-pressed="false">✓ Valider achat</button>
+  </div>
+  <div id="scanrow">
+   <button id="snap">Scanner</button>
+   <input id="q" type="search" autocomplete="off" placeholder="Code-barres, référence ou nom…" aria-label="Code-barres, référence ou nom">
+  </div>
+  <div id="hint">Mode ajout : chaque article scanné passe en attente d'achat.</div>
+ </div>
+</header>
+
+<style>
+#cam{position:fixed;inset:0;background:#000;z-index:50;display:flex;flex-direction:column}
+#cam video{flex:1;width:100%;object-fit:cover;min-height:0}
+#cam .frame{position:absolute;left:8%;right:8%;top:38%;height:22%;border:3px solid rgba(255,255,255,.9);border-radius:14px;box-shadow:0 0 0 9999px rgba(0,0,0,.35);pointer-events:none}
+#cam .bar{position:absolute;left:0;right:0;bottom:0;padding:14px 16px calc(14px + env(safe-area-inset-bottom));background:rgba(0,0,0,.75);color:#fff;display:grid;gap:10px}
+#cam .top{position:absolute;left:0;right:0;top:0;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;color:#fff;font-weight:700;text-align:center;background:rgba(0,0,0,.5)}
+#camlast{min-height:44px;font-size:15px}
+#camclose{background:#fff;color:#000;border:0;font-weight:700;min-height:52px}
+#cam label{display:flex;gap:8px;align-items:center;font-size:15px}
+#cam input[type=checkbox]{width:22px;height:22px}
+</style>
+<div id="cam" hidden role="dialog" aria-label="Scanner">
+ <video id="video" playsinline muted autoplay></video>
+ <div class="frame"></div>
+ <div class="top" id="camtitle">Visez le code-barres</div>
+ <div class="bar">
+  <div id="camlast">Placez le code-barres dans le cadre.</div>
+  <label><input type="checkbox" id="burst" checked> Scanner plusieurs articles à la suite</label>
+  <button id="camclose">Terminer</button>
+ </div>
+</div>
+
+<style>
+#msg{margin:12px 0 0;padding:12px 14px;border-radius:10px;display:none;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#msg.on{display:flex}#msg.ok{background:var(--soft)}#msg.warn{background:light-dark(#fff1e6,#2a1a0c)}#msg.err{background:light-dark(#fdecea,#2b1010)}
+#msg b{display:block}
+#res{list-style:none;margin:8px 0 0;padding:0}
+#res li{border-bottom:1px solid var(--line)}
+#res button{width:100%;text-align:left;border:0;border-radius:0;background:transparent;padding:10px 4px;display:block}
+#unk{margin-top:12px;padding:14px;border:1px dashed var(--line);border-radius:10px}
+#unk .f{display:flex;gap:8px;margin-top:8px}
+#unk input{flex:1;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--card)}
+</style>
+<main class="wrap">
+ <div id="msg" role="status" aria-live="polite"><div id="msgt"></div><button id="undo">Annuler</button></div>
+ <div id="unk" hidden><b>Code inconnu : <span id="unkc"></span></b><div class="sub">Cet article n'est pas dans le catalogue. Donnez-lui un nom pour l'ajouter quand même.</div>
+  <div class="f"><input id="unkn" placeholder="Nom de l'article" aria-label="Nom de l'article inconnu"><button id="unka">Ajouter</button></div></div>
+ <ul id="res"></ul>
+
+<style>
+.bar2{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:22px 0 8px}
+.bar2 h2{margin:0 auto 0 0;font-size:22px}
+.bar2 select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 10px}
+.grp{margin:16px 0 4px;display:flex;justify-content:space-between;gap:8px;font-weight:600;border-bottom:2px solid var(--ink);padding-bottom:4px}
+.grp span{font-weight:400;color:var(--mut);font-size:14px}
+.it{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.it .n{font-weight:600;overflow-wrap:anywhere}
+.it .acts{display:flex;gap:6px}
+.b-ok{background:var(--ok);color:#fff;border-color:var(--ok)}
+.miss{display:inline-block;background:var(--bad);color:#fff;border-radius:6px;padding:0 6px;font-size:12px;font-weight:600;margin-left:4px}
+.empty{padding:28px 0;color:var(--mut);text-align:center}
+#tools{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
+#endtour.arm{background:var(--bad);color:#fff;border-color:var(--bad)}
+details{margin:18px 0;border-top:1px solid var(--line);padding-top:10px}
+summary{font-weight:600;cursor:pointer;min-height:44px;display:flex;align-items:center}
+.sec{border-top:1px solid var(--line);padding:14px 0}
+.sec h2{font-size:20px;margin:0 0 4px}
+.stack{display:grid;gap:8px;margin:12px 0}
+.stack a,.stack button{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:10px;font-weight:600;text-decoration:none;color:inherit;border:1px solid var(--line);background:var(--card)}
+.stack .dark{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.file{position:absolute;width:1px;height:1px;opacity:0}
+#pcip{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--card);width:100%}
+</style>
+ <div class="bar2"><h2>En attente</h2>
+  <select id="sort" aria-label="Trier la liste">
+   <option value="f">Par fournisseur</option><option value="a">Plus anciens d'abord</option><option value="m">Plus souvent introuvables</option>
+  </select></div>
+ <div id="list"><div class="empty">Chargement…</div></div>
+ <div id="tools">
+  <button id="copy">Copier la liste</button>
+  <button id="endtour">Fin de tournée : noter les non trouvés</button>
+ </div>
+ <details id="hist"><summary>Historique des achats</summary><div id="hl"></div></details>
+
+ <section class="sec">
+  <h2>Catalogue des articles</h2>
+  <p id="foot" class="sub">Chargement…</p>
+  <div class="stack">
+   <a id="catget" class="dark" href="http://192.168.1.21/caisse-factures/index.php?p=mobile" target="_blank" rel="noopener">1 · Récupérer le catalogue de la caisse</a>
+   <button type="button" id="catbtn">2 · Importer le catalogue</button><input type="file" id="catfile" class="file" accept=".json,application/json">
+  </div>
+  <p class="sub">En Wi-Fi boutique, après l'export des réglages sur la caisse. Le bouton 1 ouvre le PC de la boutique et télécharge le catalogue ; le bouton 2 l'importe depuis Fichiers › Téléchargements. La liste en attente est conservée. Prix d'achat et fournisseurs : lus dans la « désignation 2 » de la caisse, indicatifs.</p>
+  <details><summary>Adresse du PC de la boutique</summary>
+   <input id="pcip" inputmode="decimal" autocomplete="off" aria-label="Adresse IP du PC de la boutique" placeholder="192.168.1.21">
+   <p class="sub">Celle affichée par la commande ipconfig sur le PC (Adresse IPv4).</p>
+  </details>
+ </section>
+
+ <section class="sec">
+  <h2>Sauvegarde</h2>
+  <p class="sub" id="bkinfo">La liste est enregistrée sur cet iPhone. Faites une sauvegarde de temps en temps (et avant de changer de téléphone).</p>
+  <div class="stack">
+   <button type="button" id="bksave">Sauvegarder la liste</button>
+   <button type="button" id="bkload">Restaurer une sauvegarde</button><input type="file" id="bkfile" class="file" accept=".json,application/json">
+  </div>
+ </section>
+ <p class="sub" style="padding-bottom:30px">Liste d'achats · fonctionne hors connexion · données gardées sur cet appareil.</p>
+</main>
+
+<script src="zxing.min.js" defer></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const eur=v=>v==null?'—':Number(v).toFixed(2).replace('.',',')+' €';
+const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+const day=t=>t?new Date(t).toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit',year:'2-digit'}):'';
+let CAT=[],byCode=new Map(),byRef=new Map(),LIST=new Map(),mode='add',undoFn=null,pendingUnknown=null,catInfo=null;
+
+/* ---------- stockage sur l'appareil (IndexedDB) ---------- */
+const idb=new Promise((ok,ko)=>{const r=indexedDB.open('listeAchats',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)});
+const kvGet=k=>idb.then(db=>new Promise((ok,ko)=>{const r=db.transaction('kv').objectStore('kv').get(k);r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)}));
+const kvSet=(k,v)=>idb.then(db=>new Promise((ok,ko)=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>ok();t.onerror=()=>ko(t.error)}));
+let saveT;
+function saveList(){clearTimeout(saveT);saveT=setTimeout(()=>kvSet('liste',[...LIST]).catch(e=>say('<b>Enregistrement impossible</b>'+esc(e.message),'err')),150)}
+function put(id,data){LIST.set(id,data);render();saveList()}
+function del(id){LIST.delete(id);render();saveList()}
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+
+/* ---------- catalogue ---------- */
+function setCat(data,info){
+  const items=Array.isArray(data)?data:(data&&Array.isArray(data.items)?data.items:null);
+  if(!items||!items.length||!items[0]||!items[0].n)throw new Error('Ce fichier n\'est pas un catalogue valide.');
+  CAT=items;byCode=new Map();byRef=new Map();
+  for(const it of CAT){it.r=String(it.r);it.k=norm(it.n+' '+(it.f||'')+' '+it.r);byRef.set(it.r,it);if(it.c)byCode.set(String(it.c),it)}
+  catInfo=info||null;showCat();render();
+}
+function showCat(){
+  const i=catInfo||{};
+  if(!CAT.length){$('#foot').innerHTML='<b>Aucun catalogue sur cet iPhone.</b> Importez-le avec les boutons ci-dessous (fichier catalogue-….json).';return}
+  $('#foot').textContent='Catalogue : '+CAT.length.toLocaleString('fr-FR')+' articles'+(i.at?' · importé le '+day(i.at):'')+(i.lastUpdate?' · dernière fiche modifiée en caisse le '+i.lastUpdate.slice(6,8)+'/'+i.lastUpdate.slice(4,6)+'/'+i.lastUpdate.slice(0,4):'')+'.';
+}
+/* Le catalogue (prix d'achat, fournisseurs) n'est jamais mis en ligne : il est importé et gardé sur l'iPhone. */
+async function loadCat(){
+  const saved=await kvGet('catalogue').catch(()=>null);
+  if(saved&&saved.items){setCat(saved.items,saved.info);return}
+  showCat();render();
+  say('<b>Bienvenue</b>Importez d\'abord le catalogue des articles (section « Catalogue des articles » en bas).','warn');
+}
+function lookup(code){
+  code=code.trim();
+  const v=[code,code.replace(/^0+/,''),'0'+code,code.slice(1)];
+  for(const c of v){if(byCode.has(c))return byCode.get(c)}
+  return byRef.get(code.replace(/^0+/,''))||null;
+}
+const idOf=it=>it.r?'r'+it.r:'x'+it.c;
+const fresh=x=>{const c=x.r&&byRef.get(String(x.r));return c?{...x,n:c.n,pv:c.pv??x.pv,pa:c.pa??null,f:c.f||'',c:c.c||x.c}:x};
+
+/* ---------- messages ---------- */
+let msgT;
+function say(t,kind='ok',undo=null){
+  const m=$('#msg');m.className='on '+kind;$('#msgt').innerHTML=t;undoFn=undo;$('#undo').hidden=!undo;
+  clearTimeout(msgT);msgT=setTimeout(()=>m.className='',7000);
+  try{navigator.vibrate&&navigator.vibrate(kind==='ok'?60:[80,60,80])}catch(e){}
+}
+$('#undo').onclick=()=>{if(undoFn){undoFn();undoFn=null;say('Action annulée.','ok')}};
+function snapshotUndo(id){const prev=LIST.get(id);const p=prev?{...prev}:null;return()=>p?put(id,p):del(id)}
+
+/* ---------- actions ---------- */
+function handle(it){
+  $('#res').innerHTML='';$('#unk').hidden=true;
+  const id=idOf(it),cur=LIST.get(id),undo=snapshotUndo(id),name='<b>'+esc(it.n)+'</b>';
+  if(mode==='add'){
+    if(cur&&cur.st==='attente'){put(id,{...cur,sig:(cur.sig||1)+1});say(name+'Déjà en attente depuis le '+day(cur.add)+' (signalé '+((cur.sig||1)+1)+' fois).','warn',undo);return 'warn'}
+    put(id,{r:it.r||'',c:it.c||'',n:it.n,f:it.f||'',pa:it.pa??null,pv:it.pv??null,st:'attente',add:Date.now(),sig:1,miss:0,nb:cur?.nb||0,buy:cur?.buy||null});
+    say(name+'Ajouté à la liste'+(it.f?' · '+esc(it.f):'')+'.','ok',undo);return 'ok';
+  }
+  if(!cur||cur.st!=='attente'){say(name+'Cet article n\'était pas dans la liste d\'attente.','warn');return 'warn'}
+  put(id,{...cur,st:'achete',buy:Date.now(),nb:(cur.nb||0)+1});
+  say(name+'Acheté : retiré de la liste.','ok',undo);return 'ok';
+}
+/* retourne 'ok' | 'warn' | 'unknown' */
+function submit(raw){
+  const v=raw.trim();if(!v)return;
+  if(/^\d{4,}$/.test(v)){
+    const it=lookup(v);$('#q').value='';
+    if(it)return handle(it);
+    if(LIST.has('x'+v))return handle(LIST.get('x'+v));
+    if(mode==='buy'){say('<b>Code '+esc(v)+'</b>Inconnu du catalogue et absent de la liste.','err');return 'unknown'}
+    pendingUnknown=v;$('#unkc').textContent=v;$('#unk').hidden=false;$('#unkn').value='';
+    say('Code non trouvé dans le catalogue.','err');return 'unknown';
+  }
+  search(v);
+}
+let RES=[];
+function search(v){
+  const w=norm(v).split(/\s+/).filter(Boolean);
+  if(!w.length){$('#res').innerHTML='';return}
+  RES=[];for(const it of CAT){if(w.every(x=>it.k.includes(x))){RES.push(it);if(RES.length>=30)break}}
+  $('#res').innerHTML=RES.length?RES.map((it,i)=>{const s=LIST.get(idOf(it));return`<li><button data-i="${i}"><b>${esc(it.n)}</b>${s&&s.st==='attente'?' <span class="miss" style="background:var(--buy)">en attente</span>':''}<div class="sub">Réf. ${esc(it.r)}${it.c?' · '+esc(it.c):''}${it.f?' · '+esc(it.f):''} · vente ${eur(it.pv)}${it.pa!=null?' · achat '+eur(it.pa):''}</div></button></li>`}).join(''):'<li class="empty">Aucun article trouvé.</li>';
+}
+$('#res').onclick=e=>{const b=e.target.closest('button[data-i]');if(b){handle(RES[+b.dataset.i]);$('#q').value=''}};
+$('#q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();submit($('#q').value)}});
+let qT;$('#q').addEventListener('input',()=>{clearTimeout(qT);const v=$('#q').value;if(/^\d+$/.test(v.trim())){$('#res').innerHTML='';return}qT=setTimeout(()=>search(v),150)});
+$('#unka').onclick=()=>{const n=$('#unkn').value.trim();if(!n||!pendingUnknown)return;handle({c:pendingUnknown,n:n+' (hors catalogue)'});pendingUnknown=null};
+$('#unkn').addEventListener('keydown',e=>{if(e.key==='Enter')$('#unka').click()});
+function setMode(m){
+  mode=m;document.body.classList.toggle('buy',m==='buy');
+  $('#mAdd').setAttribute('aria-pressed',m==='add');$('#mBuy').setAttribute('aria-pressed',m==='buy');
+  $('#hint').textContent=m==='add'?'Mode ajout : chaque article scanné passe en attente d\'achat.':'Mode validation : scannez ce que vous achetez, l\'article sort de la liste.';
+  $('#camtitle').textContent=m==='add'?'Ajouter : visez le code-barres':'Valider l\'achat : visez le code-barres';
+  $('#res').innerHTML='';$('#unk').hidden=true;
+}
+$('#mAdd').onclick=()=>setMode('add');$('#mBuy').onclick=()=>setMode('buy');
+
+/* ---------- scanner caméra en direct ---------- */
+let stream=null,timer=null,reader=null,hints=null,lastCode='',lastAt=0,busy=false;
+const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+function zx(){
+  const Z=window.ZXing;if(!Z)return null;
+  if(!reader){
+    reader=new Z.MultiFormatReader();hints=new Map();
+    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.UPC_E,Z.BarcodeFormat.CODE_128,Z.BarcodeFormat.CODE_39,Z.BarcodeFormat.ITF]);
+    reader.setHints(hints);
+  }
+  return Z;
+}
+let flip=false;
+function tick(){
+  const v=$('#video');if(!stream||v.readyState<2||busy)return;
+  const Z=zx();if(!Z)return;
+  const vw=v.videoWidth,vh=v.videoHeight;if(!vw)return;
+  // zone centrale (cadre), réduite pour aller vite
+  flip=!flip;
+  let sx=vw*0.05,sw=vw*0.9,sy=vh*0.30,sh=vh*0.40;
+  const scale=Math.min(1,900/sw);
+  if(flip){canvas.width=Math.round(sw*scale);canvas.height=Math.round(sh*scale);ctx.drawImage(v,sx,sy,sw,sh,0,0,canvas.width,canvas.height)}
+  else{ // code tenu verticalement : zone haute, pivotée
+    sx=vw*0.25;sw=vw*0.5;sy=vh*0.1;sh=vh*0.8;const sc=Math.min(1,900/sh);
+    canvas.width=Math.round(sh*sc);canvas.height=Math.round(sw*sc);
+    ctx.save();ctx.translate(canvas.width,0);ctx.rotate(Math.PI/2);ctx.drawImage(v,sx,sy,sw,sh,0,0,canvas.height,canvas.width);ctx.restore();
+  }
+  let text=null;
+  try{text=reader.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)))).getText()}catch(e){}
+  if(!text)return;
+  const now=Date.now();
+  if(text===lastCode&&now-lastAt<3000)return;
+  lastCode=text;lastAt=now;
+  const r=submit(text);
+  const it=lookup(text);
+  $('#camlast').innerHTML=(r==='ok'?'✓ ':r==='warn'?'⚠︎ ':'✗ ')+'<b>'+esc(it?it.n:text)+'</b> '+(r==='ok'?(mode==='add'?'ajouté':'acheté'):r==='warn'?'— voir le message':'— code inconnu');
+  try{navigator.vibrate&&navigator.vibrate(80)}catch(e){}
+  if(!$('#burst').checked||r==='unknown')closeCam();
+  else{busy=true;setTimeout(()=>busy=false,900)}
+}
+async function openCam(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){say('<b>Caméra indisponible</b>Tapez le code ou le nom de l\'article.','err');return}
+  $('#cam').hidden=false;$('#camlast').textContent='Placez le code-barres dans le cadre.';
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+    const v=$('#video');v.srcObject=stream;await v.play().catch(()=>{});
+    timer=setInterval(tick,180);
+  }catch(e){closeCam();say('<b>Accès à la caméra refusé</b>Autorisez la caméra dans Réglages › Safari › Caméra, ou tapez le code.','err')}
+}
+function closeCam(){
+  clearInterval(timer);timer=null;
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  $('#video').srcObject=null;$('#cam').hidden=true;
+}
+$('#snap').onclick=openCam;$('#camclose').onclick=closeCam;
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)closeCam()});
+
+/* ---------- affichage ---------- */
+function row(x,id){
+  return`<div class="it"><div><div class="n">${esc(x.n)}${x.miss?`<span class="miss">${x.miss}× introuvable</span>`:''}</div>
+  <div class="sub">${x.r?'Réf. '+esc(x.r)+' · ':''}${x.c?esc(x.c)+' · ':''}achat ${eur(x.pa)} · vente ${eur(x.pv)} · depuis le ${day(x.add)}${x.sig>1?' · signalé '+x.sig+'×':''}</div></div>
+  <div class="acts"><button class="b-ok" data-a="buy" data-id="${esc(id)}" aria-label="Acheté">✓</button><button data-a="rm" data-id="${esc(id)}" aria-label="Retirer de la liste">✕</button></div></div>`;
+}
+function render(){
+  const pend=[...LIST].filter(([,x])=>x.st==='attente').map(([id,x])=>[id,fresh(x)]);
+  const tot=pend.reduce((s,[,x])=>s+(x.pa||0),0),nop=pend.filter(([,x])=>x.pa==null).length;
+  $('#stat').textContent=pend.length+' en attente · budget ≈ '+eur(tot)+(nop?' (+'+nop+' sans prix)':'');
+  const s=$('#sort').value;let h='';
+  if(!pend.length)h='<div class="empty">Rien en attente. Passez en mode ajout et scannez un article.</div>';
+  else if(s==='f'){
+    const g=new Map();for(const p of pend){const k=p[1].f||'Fournisseur non renseigné';if(!g.has(k))g.set(k,[]);g.get(k).push(p)}
+    for(const [k,arr] of [...g].sort((a,b)=>b[1].length-a[1].length)){
+      arr.sort((a,b)=>a[1].n.localeCompare(b[1].n));
+      h+=`<div class="grp">${esc(k)}<span>${arr.length} art. · ≈ ${eur(arr.reduce((t,[,x])=>t+(x.pa||0),0))}</span></div>`+arr.map(([id,x])=>row(x,id)).join('');
+    }
+  }else{
+    pend.sort(s==='a'?(a,b)=>a[1].add-b[1].add:(a,b)=>(b[1].miss||0)-(a[1].miss||0)||a[1].add-b[1].add);
+    h=pend.map(([id,x])=>row(x,id)).join('');
+  }
+  $('#list').innerHTML=h;
+  const bought=[...LIST].filter(([,x])=>x.st==='achete').sort((a,b)=>b[1].buy-a[1].buy).slice(0,80);
+  $('#hl').innerHTML=bought.length?bought.map(([id,x])=>`<div class="it"><div><div class="n">${esc(x.n)}</div><div class="sub">acheté le ${day(x.buy)}${x.nb>1?' · '+x.nb+' achats au total':''}${x.f?' · '+esc(x.f):''}</div></div><div class="acts"><button data-a="back" data-id="${esc(id)}">Remettre</button></div></div>`).join(''):'<div class="empty">Aucun achat validé pour l\'instant.</div>';
+}
+$('#sort').onchange=render;
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button[data-a]');if(!b)return;const id=b.dataset.id,x=LIST.get(id);if(!x)return;const undo=snapshotUndo(id);
+  if(b.dataset.a==='buy'){put(id,{...x,st:'achete',buy:Date.now(),nb:(x.nb||0)+1});say('<b>'+esc(x.n)+'</b>Acheté.','ok',undo)}
+  if(b.dataset.a==='rm'){del(id);say('<b>'+esc(x.n)+'</b>Retiré de la liste.','warn',undo)}
+  if(b.dataset.a==='back'){put(id,{...x,st:'attente',add:Date.now(),sig:1});say('<b>'+esc(x.n)+'</b>Remis en attente.','ok',undo)}
+});
+let armT;
+$('#endtour').onclick=()=>{
+  const b=$('#endtour');
+  if(!b.classList.contains('arm')){b.classList.add('arm');b.textContent='Confirmer : +1 « introuvable » sur tout ce qui reste';armT=setTimeout(()=>{b.classList.remove('arm');b.textContent='Fin de tournée : noter les non trouvés'},5000);return}
+  clearTimeout(armT);b.classList.remove('arm');b.textContent='Fin de tournée : noter les non trouvés';
+  let n=0;for(const [id,x] of [...LIST])if(x.st==='attente'){LIST.set(id,{...x,miss:(x.miss||0)+1,lastMiss:Date.now()});n++}
+  render();saveList();say(n+' article(s) restent en attente pour la prochaine tournée.','ok');
+};
+$('#copy').onclick=async()=>{
+  const g=new Map();for(const [,x0] of LIST){const x=fresh(x0);if(x.st==='attente'){const k=x.f||'Autre';if(!g.has(k))g.set(k,[]);g.get(k).push(x)}}
+  const t=[...g].map(([k,a])=>k.toUpperCase()+'\n'+a.map(x=>'- '+x.n+(x.c?' ('+x.c+')':'')).join('\n')).join('\n\n');
+  try{await navigator.clipboard.writeText(t||'Liste vide');say('Liste copiée : collez-la dans un message.','ok')}catch(e){say('Copie refusée par le navigateur.','err')}
+};
+
+/* ---------- catalogue : import + adresse du PC ---------- */
+const PCK='listeAchats.pc';
+const setPc=v=>{v=(v||'').trim()||'192.168.1.21';$('#pcip').value=v;$('#catget').href='http://'+v+'/caisse-factures/index.php?p=mobile'};
+try{setPc(localStorage.getItem(PCK))}catch(e){setPc('')}
+$('#pcip').addEventListener('change',()=>{const v=$('#pcip').value.trim().replace(/^https?:\/\//,'').replace(/\/.*$/,'');try{localStorage.setItem(PCK,v)}catch(e){}setPc(v);say('Adresse du PC enregistrée.','ok')});
+$('#catbtn').onclick=()=>$('#catfile').click();
+$('#catfile').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    const data=JSON.parse(await f.text());
+    const items=Array.isArray(data)?data:data.items;
+    const before=new Set(CAT.map(i=>i.r));
+    const info={count:(items||[]).length,lastUpdate:data.lastUpdate||'',at:Date.now(),name:f.name};
+    setCat(items,info);
+    await kvSet('catalogue',{items,info});
+    const added=items.filter(i=>!before.has(String(i.r))).length;
+    say('<b>Catalogue mis à jour : '+info.count.toLocaleString('fr-FR')+' articles</b>'+(added?added+' nouveaux. ':'')+'La liste en attente est conservée.','ok');
+  }catch(err){say('<b>Import impossible</b>'+esc(err.message),'err')}
+};
+
+/* ---------- sauvegarde / restauration ---------- */
+$('#bksave').onclick=async()=>{
+  const d=new Date(),stamp=d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0');
+  const name='liste-achats-sauvegarde-'+stamp+'.json';
+  const blob=new Blob([JSON.stringify({app:'liste-achats',version:1,saved:d.toISOString(),liste:[...LIST]})],{type:'application/json'});
+  const file=new File([blob],name,{type:'application/json'});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Sauvegarde liste d\'achats'});say('Sauvegarde prête : choisissez « Enregistrer dans Fichiers ».','ok');return}
+  }catch(e){if(e.name==='AbortError')return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
+  say('Sauvegarde téléchargée : '+esc(name)+'.','ok');
+};
+$('#bkload').onclick=()=>$('#bkfile').click();
+$('#bkfile').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    const d=JSON.parse(await f.text());
+    if(d.app!=='liste-achats'||!Array.isArray(d.liste))throw new Error('Ce fichier n\'est pas une sauvegarde de la liste.');
+    const prev=new Map(LIST);
+    LIST=new Map(d.liste);render();saveList();
+    say('<b>Liste restaurée</b>'+LIST.size+' article(s) du '+day(d.saved)+'.','ok',()=>{LIST=prev;render();saveList()});
+  }catch(err){say('<b>Restauration impossible</b>'+esc(err.message),'err')}
+};
+
+/* ---------- démarrage ---------- */
+(async()=>{
+  try{const l=await kvGet('liste');if(l)LIST=new Map(l)}catch(e){say('<b>Stockage indisponible</b>Désactivez la navigation privée.','err')}
+  render();
+  try{await loadCat()}catch(e){say('<b>Catalogue illisible</b>Importez-le de nouveau.','err')}
+})();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
