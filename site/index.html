@@ -74,6 +74,7 @@ body.buy #top{background:var(--buy)}
  <div class="bar">
   <div id="camlast">Placez le code-barres dans le cadre.</div>
   <label><input type="checkbox" id="burst" checked> Scanner plusieurs articles à la suite</label>
+  <label><input type="checkbox" id="sound" checked> Son au scan</label>
   <button id="camclose">Terminer</button>
  </div>
 </div>
@@ -211,6 +212,34 @@ function say(t,kind='ok',undo=null){
   clearTimeout(msgT);msgT=setTimeout(()=>m.className='',7000);
   try{navigator.vibrate&&navigator.vibrate(kind==='ok'?60:[80,60,80])}catch(e){}
 }
+/* ---------- sons (générés par l'application, aucun fichier son) ---------- */
+const SK='listeAchats.son';let actx=null;
+try{$('#sound').checked=localStorage.getItem(SK)!=='0'}catch(e){}
+$('#sound').onchange=()=>{try{localStorage.setItem(SK,$('#sound').checked?'1':'0')}catch(e){};if($('#sound').checked){unlockAudio();beep('ok')}};
+function unlockAudio(){
+  try{
+    if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();
+    if(actx.state==='suspended')actx.resume();
+    const b=actx.createBuffer(1,1,22050),s=actx.createBufferSource();s.buffer=b;s.connect(actx.destination);s.start(0);
+  }catch(e){}
+}
+function tone(freq,start,dur,type='sine',vol=.25){
+  const o=actx.createOscillator(),g=actx.createGain(),t=actx.currentTime+start;
+  o.type=type;o.frequency.value=freq;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+  o.connect(g);g.connect(actx.destination);o.start(t);o.stop(t+dur+.02);
+}
+/* ok : bip court aigu · warn : double bip · unknown : bip grave */
+function beep(kind){
+  if(!$('#sound').checked||!actx)return;
+  try{
+    if(actx.state==='suspended')actx.resume();
+    if(kind==='ok')tone(1320,0,.12);
+    else if(kind==='warn'){tone(880,0,.09);tone(880,.14,.09)}
+    else tone(220,0,.35,'triangle',.35);
+  }catch(e){}
+}
+document.addEventListener('touchend',unlockAudio,{once:true});document.addEventListener('click',unlockAudio,{once:true});
 $('#undo').onclick=()=>{if(undoFn){undoFn();undoFn=null;say('Action annulée.','ok')}};
 function snapshotUndo(id){const prev=LIST.get(id);const p=prev?{...prev}:null;return()=>p?put(id,p):del(id)}
 
@@ -248,7 +277,7 @@ function search(v){
   $('#res').innerHTML=RES.length?RES.map((it,i)=>{const s=LIST.get(idOf(it));return`<li><button data-i="${i}"><b>${esc(it.n)}</b>${s&&s.st==='attente'?' <span class="miss" style="background:var(--buy)">en attente</span>':''}<div class="sub">Réf. ${esc(it.r)}${it.c?' · '+esc(it.c):''}${it.f?' · '+esc(it.f):''} · vente ${eur(it.pv)}${it.pa!=null?' · achat '+eur(it.pa):''}</div></button></li>`}).join(''):'<li class="empty">Aucun article trouvé.</li>';
 }
 $('#res').onclick=e=>{const b=e.target.closest('button[data-i]');if(b){handle(RES[+b.dataset.i]);$('#q').value=''}};
-$('#q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();submit($('#q').value)}});
+$('#q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const r=submit($('#q').value);if(r)beep(r)}});
 let qT;$('#q').addEventListener('input',()=>{clearTimeout(qT);const v=$('#q').value;if(/^\d+$/.test(v.trim())){$('#res').innerHTML='';return}qT=setTimeout(()=>search(v),150)});
 $('#unka').onclick=()=>{const n=$('#unkn').value.trim();if(!n||!pendingUnknown)return;handle({c:pendingUnknown,n:n+' (hors catalogue)'});pendingUnknown=null};
 $('#unkn').addEventListener('keydown',e=>{if(e.key==='Enter')$('#unka').click()});
@@ -294,7 +323,7 @@ function tick(){
   const now=Date.now();
   if(text===lastCode&&now-lastAt<3000)return;
   lastCode=text;lastAt=now;
-  const r=submit(text);
+  const r=submit(text);beep(r||'unknown');
   const it=lookup(text);
   $('#camlast').innerHTML=(r==='ok'?'✓ ':r==='warn'?'⚠︎ ':'✗ ')+'<b>'+esc(it?it.n:text)+'</b> '+(r==='ok'?(mode==='add'?'ajouté':'acheté'):r==='warn'?'— voir le message':'— code inconnu');
   try{navigator.vibrate&&navigator.vibrate(80)}catch(e){}
@@ -315,7 +344,7 @@ function closeCam(){
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
   $('#video').srcObject=null;$('#cam').hidden=true;
 }
-$('#snap').onclick=openCam;$('#camclose').onclick=closeCam;
+$('#snap').onclick=()=>{unlockAudio();openCam()};$('#camclose').onclick=closeCam;
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)closeCam()});
 
 /* ---------- affichage ---------- */

@@ -1,6 +1,6 @@
 /* Fonctionnement hors connexion : l'application et le catalogue d'origine sont gardés sur l'iPhone.
    Ouverture immédiate depuis le cache ; mise à jour en arrière-plan quand le réseau est là. */
-const CACHE = 'liste-achats-v1';
+const CACHE = 'liste-achats-v2';
 const FILES = ['./', './index.html', './zxing.min.js', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
