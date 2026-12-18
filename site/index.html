@@ -45,14 +45,14 @@ body.buy #top{background:var(--buy)}
  <div class="wrap">
   <div class="row"><h1>Liste d'achats</h1><span id="stat">Chargement…</span></div>
   <div id="modes" role="group" aria-label="Mode">
-   <button id="mAdd" aria-pressed="true">＋ Ajouter</button>
-   <button id="mBuy" aria-pressed="false">✓ Valider achat</button>
+   <button id="mAdd" aria-pressed="true">＋ Achat</button>
+   <button id="mBuy" aria-pressed="false">✓ Disponible</button>
   </div>
   <div id="scanrow">
    <button id="snap">Scanner</button>
    <input id="q" type="search" autocomplete="off" placeholder="Code-barres, référence ou nom…" aria-label="Code-barres, référence ou nom">
   </div>
-  <div id="hint">Mode ajout : chaque article scanné passe en attente d'achat.</div>
+  <div id="hint">Mode Achat : chaque article scanné passe dans la liste « Achat ».</div>
  </div>
 </header>
 
@@ -98,6 +98,20 @@ body.buy #top{background:var(--buy)}
 
 <style>
 .bar2{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:22px 0 8px}
+#tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:20px 0 6px;background:light-dark(#eef1ef,#0e2419);padding:4px;border-radius:12px}
+#tabs button{border:0;background:transparent;font-weight:600;font-size:14px;padding:4px 2px;line-height:1.2;min-height:48px}
+#tabs button b{display:block;font-size:17px}
+#tabs button[aria-selected=true]{background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+#tabs button.t-commande b{color:#2563c9}#tabs button.t-rupture b{color:var(--bad)}#tabs button.t-achete b{color:var(--ok)}
+.it .main{cursor:pointer}
+.tag{display:inline-block;border-radius:6px;padding:0 6px;font-size:12px;font-weight:600;margin-left:4px;color:#fff}
+.tag.cmd{background:#2563c9}.tag.rup{background:var(--bad)}.tag.late{background:#b45309}
+.panel{grid-column:1/-1;display:grid;gap:8px;padding:10px;border-radius:10px;background:light-dark(#f4f6f5,#0e2419)}
+.panel .btns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.panel .btns button{font-weight:600}
+.panel input{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--card);width:100%}
+.panel label{font-size:13px;color:var(--mut)}
+.b-cmd{background:#2563c9;color:#fff;border-color:#2563c9}.b-rup{background:var(--bad);color:#fff;border-color:var(--bad)}
 .bar2 h2{margin:0 auto 0 0;font-size:22px}
 .bar2 select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 10px}
 .grp{margin:16px 0 4px;display:flex;justify-content:space-between;gap:8px;font-weight:600;border-bottom:2px solid var(--ink);padding-bottom:4px}
@@ -120,7 +134,13 @@ summary{font-weight:600;cursor:pointer;min-height:44px;display:flex;align-items:
 .file{position:absolute;width:1px;height:1px;opacity:0}
 #pcip{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--card);width:100%}
 </style>
- <div class="bar2"><h2>En attente</h2>
+ <div id="tabs" role="tablist" aria-label="Étapes">
+  <button role="tab" data-tab="attente" aria-selected="true"><b id="n-attente">0</b>Achat</button>
+  <button role="tab" data-tab="commande" class="t-commande" aria-selected="false"><b id="n-commande">0</b>Commande</button>
+  <button role="tab" data-tab="rupture" class="t-rupture" aria-selected="false"><b id="n-rupture">0</b>Rupture</button>
+  <button role="tab" data-tab="achete" class="t-achete" aria-selected="false"><b id="n-achete">0</b>Disponible</button>
+ </div>
+ <div class="bar2"><h2 id="tabtitle">À acheter</h2>
   <select id="sort" aria-label="Trier la liste">
    <option value="f">Par fournisseur</option><option value="a">Plus anciens d'abord</option><option value="m">Plus souvent introuvables</option>
   </select></div>
@@ -129,7 +149,6 @@ summary{font-weight:600;cursor:pointer;min-height:44px;display:flex;align-items:
   <button id="copy">Copier la liste</button>
   <button id="endtour">Fin de tournée : noter les non trouvés</button>
  </div>
- <details id="hist"><summary>Historique des achats</summary><div id="hl"></div></details>
 
  <section class="sec">
   <h2>Catalogue des articles</h2>
@@ -244,17 +263,26 @@ $('#undo').onclick=()=>{if(undoFn){undoFn();undoFn=null;say('Action annulée.','
 function snapshotUndo(id){const prev=LIST.get(id);const p=prev?{...prev}:null;return()=>p?put(id,p):del(id)}
 
 /* ---------- actions ---------- */
+const ST={attente:'Achat',commande:'Commande',rupture:'Rupture',achete:'Disponible'};
+const DAY=864e5,LATE=14;
+const since=t=>t?Math.max(0,Math.floor((Date.now()-t)/DAY)):0;
+const jours=n=>n===0?'depuis aujourd\'hui':n===1?'depuis 1 jour':'depuis '+n+' jours';
+const stDate=x=>x.st==='commande'?x.cmdAt:x.st==='rupture'?x.rupAt:x.st==='achete'?x.buy:x.add;
+const late=x=>(x.st==='commande'||x.st==='rupture')&&(since(stDate(x))>=LATE||(x.st==='rupture'&&x.rupEta&&new Date(x.rupEta+'T23:59')<Date.now()));
 function handle(it){
   $('#res').innerHTML='';$('#unk').hidden=true;
   const id=idOf(it),cur=LIST.get(id),undo=snapshotUndo(id),name='<b>'+esc(it.n)+'</b>';
   if(mode==='add'){
-    if(cur&&cur.st==='attente'){put(id,{...cur,sig:(cur.sig||1)+1});say(name+'Déjà en attente depuis le '+day(cur.add)+' (signalé '+((cur.sig||1)+1)+' fois).','warn',undo);return 'warn'}
+    if(cur&&cur.st==='attente'){put(id,{...cur,sig:(cur.sig||1)+1});say(name+'Déjà dans « Achat » depuis le '+day(cur.add)+' (signalé '+((cur.sig||1)+1)+' fois).','warn',undo);return 'warn'}
+    if(cur&&cur.st==='commande'){say(name+'Déjà commandé le '+day(cur.cmdAt)+(cur.cmdF?' chez '+esc(cur.cmdF):'')+' ('+jours(since(cur.cmdAt))+'). Inutile de le recommander.','warn');showItem(id);return 'warn'}
+    if(cur&&cur.st==='rupture'){say(name+'En rupture chez le fournisseur '+jours(since(cur.rupAt))+(cur.rupEta?' · retour prévu le '+esc(cur.rupEta.split('-').reverse().join('/')):'')+'.','warn');showItem(id);return 'warn'}
     put(id,{r:it.r||'',c:it.c||'',n:it.n,f:it.f||'',pa:it.pa??null,pv:it.pv??null,st:'attente',add:Date.now(),sig:1,miss:0,nb:cur?.nb||0,buy:cur?.buy||null});
-    say(name+'Ajouté à la liste'+(it.f?' · '+esc(it.f):'')+'.','ok',undo);return 'ok';
+    say(name+'Ajouté à « Achat »'+(it.f?' · '+esc(it.f):'')+'.','ok',undo);return 'ok';
   }
-  if(!cur||cur.st!=='attente'){say(name+'Cet article n\'était pas dans la liste d\'attente.','warn');return 'warn'}
-  put(id,{...cur,st:'achete',buy:Date.now(),nb:(cur.nb||0)+1});
-  say(name+'Acheté : retiré de la liste.','ok',undo);return 'ok';
+  if(!cur||cur.st==='achete'){say(name+(cur?'Déjà disponible depuis le '+day(cur.buy)+'.':'Cet article n\'était dans aucune liste.'),'warn');return 'warn'}
+  const from=ST[cur.st];
+  put(id,{...cur,st:'achete',buy:Date.now(),nb:(cur.nb||0)+1,note:''});
+  say(name+'Disponible'+(from!=='Achat'?' (était en « '+from+' »)':'')+'.','ok',undo);return 'ok';
 }
 /* retourne 'ok' | 'warn' | 'unknown' */
 function submit(raw){
@@ -274,7 +302,7 @@ function search(v){
   const w=norm(v).split(/\s+/).filter(Boolean);
   if(!w.length){$('#res').innerHTML='';return}
   RES=[];for(const it of CAT){if(w.every(x=>it.k.includes(x))){RES.push(it);if(RES.length>=30)break}}
-  $('#res').innerHTML=RES.length?RES.map((it,i)=>{const s=LIST.get(idOf(it));return`<li><button data-i="${i}"><b>${esc(it.n)}</b>${s&&s.st==='attente'?' <span class="miss" style="background:var(--buy)">en attente</span>':''}<div class="sub">Réf. ${esc(it.r)}${it.c?' · '+esc(it.c):''}${it.f?' · '+esc(it.f):''} · vente ${eur(it.pv)}${it.pa!=null?' · achat '+eur(it.pa):''}</div></button></li>`}).join(''):'<li class="empty">Aucun article trouvé.</li>';
+  $('#res').innerHTML=RES.length?RES.map((it,i)=>{const s=LIST.get(idOf(it));return`<li><button data-i="${i}"><b>${esc(it.n)}</b>${s&&s.st!=='achete'?' <span class="tag" style="background:'+(s.st==='commande'?'#2563c9':s.st==='rupture'?'var(--bad)':'var(--buy)')+'">'+ST[s.st]+'</span>':''}<div class="sub">Réf. ${esc(it.r)}${it.c?' · '+esc(it.c):''}${it.f?' · '+esc(it.f):''} · vente ${eur(it.pv)}${it.pa!=null?' · achat '+eur(it.pa):''}</div></button></li>`}).join(''):'<li class="empty">Aucun article trouvé.</li>';
 }
 $('#res').onclick=e=>{const b=e.target.closest('button[data-i]');if(b){handle(RES[+b.dataset.i]);$('#q').value=''}};
 $('#q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const r=submit($('#q').value);if(r)beep(r)}});
@@ -284,8 +312,8 @@ $('#unkn').addEventListener('keydown',e=>{if(e.key==='Enter')$('#unka').click()}
 function setMode(m){
   mode=m;document.body.classList.toggle('buy',m==='buy');
   $('#mAdd').setAttribute('aria-pressed',m==='add');$('#mBuy').setAttribute('aria-pressed',m==='buy');
-  $('#hint').textContent=m==='add'?'Mode ajout : chaque article scanné passe en attente d\'achat.':'Mode validation : scannez ce que vous achetez, l\'article sort de la liste.';
-  $('#camtitle').textContent=m==='add'?'Ajouter : visez le code-barres':'Valider l\'achat : visez le code-barres';
+  $('#hint').textContent=m==='add'?'Mode Achat : chaque article scanné passe dans la liste « Achat ».':'Mode Disponible : scannez ce que vous achetez ou recevez, l\'article passe en « Disponible ».';
+  $('#camtitle').textContent=m==='add'?'Achat : visez le code-barres':'Disponible : visez le code-barres';
   $('#res').innerHTML='';$('#unk').hidden=true;
 }
 $('#mAdd').onclick=()=>setMode('add');$('#mBuy').onclick=()=>setMode('buy');
@@ -325,7 +353,7 @@ function tick(){
   lastCode=text;lastAt=now;
   const r=submit(text);beep(r||'unknown');
   const it=lookup(text);
-  $('#camlast').innerHTML=(r==='ok'?'✓ ':r==='warn'?'⚠︎ ':'✗ ')+'<b>'+esc(it?it.n:text)+'</b> '+(r==='ok'?(mode==='add'?'ajouté':'acheté'):r==='warn'?'— voir le message':'— code inconnu');
+  $('#camlast').innerHTML=(r==='ok'?'✓ ':r==='warn'?'⚠︎ ':'✗ ')+'<b>'+esc(it?it.n:text)+'</b> '+(r==='ok'?(mode==='add'?'ajouté à Achat':'disponible'):r==='warn'?'— voir le message':'— code inconnu');
   try{navigator.vibrate&&navigator.vibrate(80)}catch(e){}
   if(!$('#burst').checked||r==='unknown')closeCam();
   else{busy=true;setTimeout(()=>busy=false,900)}
@@ -348,37 +376,83 @@ $('#snap').onclick=()=>{unlockAudio();openCam()};$('#camclose').onclick=closeCam
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)closeCam()});
 
 /* ---------- affichage ---------- */
-function row(x,id){
-  return`<div class="it"><div><div class="n">${esc(x.n)}${x.miss?`<span class="miss">${x.miss}× introuvable</span>`:''}</div>
-  <div class="sub">${x.r?'Réf. '+esc(x.r)+' · ':''}${x.c?esc(x.c)+' · ':''}achat ${eur(x.pa)} · vente ${eur(x.pv)} · depuis le ${day(x.add)}${x.sig>1?' · signalé '+x.sig+'×':''}</div></div>
-  <div class="acts"><button class="b-ok" data-a="buy" data-id="${esc(id)}" aria-label="Acheté">✓</button><button data-a="rm" data-id="${esc(id)}" aria-label="Retirer de la liste">✕</button></div></div>`;
+let tab='attente',openId=null;
+function info(x){
+  const d=since(stDate(x));
+  if(x.st==='commande')return'commandé le '+day(x.cmdAt)+(x.cmdF?' chez '+esc(x.cmdF):'')+' · attendu '+jours(d);
+  if(x.st==='rupture')return'rupture signalée le '+day(x.rupAt)+' · '+jours(d)+(x.rupEta?' · retour prévu le '+esc(x.rupEta.split('-').reverse().join('/')):' · pas de date de retour');
+  if(x.st==='achete')return'disponible depuis le '+day(x.buy)+(x.nb>1?' · '+x.nb+' fois':'');
+  return'achat '+eur(x.pa)+' · vente '+eur(x.pv)+' · depuis le '+day(x.add)+(x.sig>1?' · signalé '+x.sig+'×':'');
 }
+function panel(x,id){
+  const i=esc(id),b=(a,cls,t)=>`<button data-a="${a}" data-id="${i}" class="${cls}">${t}</button>`;
+  const btn={
+    attente:[b('buy','b-ok','✓ Disponible'),b('cmd','b-cmd','Commandé'),b('rup','b-rup','Rupture'),b('rm','','Retirer')],
+    commande:[b('buy','b-ok','✓ Reçu : disponible'),b('rup','b-rup','Rupture'),b('back','','Remettre en Achat'),b('rm','','Retirer')],
+    rupture:[b('buy','b-ok','✓ Disponible'),b('cmd','b-cmd','Commandé'),b('back','','Remettre en Achat'),b('rm','','Retirer')],
+    achete:[b('back','','Remettre en Achat'),b('rm','','Effacer')]
+  }[x.st];
+  const f=x.st==='commande'?`<label>Fournisseur de la commande<input data-f="cmdF" data-id="${i}" value="${esc(x.cmdF||x.f||'')}" placeholder="ex. sogim"></label>`:'';
+  const eta=x.st==='rupture'?`<label>Date de retour prévue (si le fournisseur en donne une)<input type="date" data-f="rupEta" data-id="${i}" value="${esc(x.rupEta||'')}"></label>`:'';
+  const note=x.st!=='achete'?`<label>Note<input data-f="note" data-id="${i}" value="${esc(x.note||'')}" placeholder="ex. rappeler lundi"></label>`:'';
+  return`<div class="panel"><div class="btns">${btn.join('')}</div>${f}${eta}${note}</div>`;
+}
+function row(x,id){
+  const tags=(x.miss&&x.st==='attente'?`<span class="miss">${x.miss}× introuvable</span>`:'')+(late(x)?`<span class="tag late">à relancer</span>`:'');
+  const quick=x.st==='achete'?`<button data-a="back" data-id="${esc(id)}">Remettre</button>`:`<button class="b-ok" data-a="buy" data-id="${esc(id)}" aria-label="Disponible">✓</button>`;
+  return`<div class="it" id="it-${esc(id)}"><div class="main" data-open="${esc(id)}"><div class="n">${esc(x.n)}${tags}</div>
+  <div class="sub">${x.r?'Réf. '+esc(x.r)+' · ':''}${info(x)}${x.note?' · <i>'+esc(x.note)+'</i>':''}</div></div>
+  <div class="acts">${quick}<button data-open="${esc(id)}" aria-label="Plus d'actions">⋯</button></div>${openId===id?panel(x,id):''}</div>`;
+}
+const TITLE={attente:'À acheter',commande:'Commandé, en attente de livraison',rupture:'En rupture chez le fournisseur',achete:'Disponible'};
+const EMPTY={attente:'Rien à acheter. En mode Achat, scannez un article.',commande:'Aucune commande en attente. Touchez ⋯ sur un article puis « Commandé ».',rupture:'Aucun article en rupture.',achete:'Aucun article rendu disponible pour l\'instant.'};
 function render(){
-  const pend=[...LIST].filter(([,x])=>x.st==='attente').map(([id,x])=>[id,fresh(x)]);
+  const all=[...LIST].map(([id,x])=>[id,fresh(x)]);
+  const by=st=>all.filter(([,x])=>x.st===st);
+  for(const st of Object.keys(ST))$('#n-'+st).textContent=by(st).length;
+  const pend=by('attente');
   const tot=pend.reduce((s,[,x])=>s+(x.pa||0),0),nop=pend.filter(([,x])=>x.pa==null).length;
-  $('#stat').textContent=pend.length+' en attente · budget ≈ '+eur(tot)+(nop?' (+'+nop+' sans prix)':'');
+  const nl=all.filter(([,x])=>late(x)).length;
+  $('#stat').textContent=pend.length+' à acheter · budget ≈ '+eur(tot)+(nop?' (+'+nop+' sans prix)':'')+(nl?' · '+nl+' à relancer':'');
+  document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===tab));
+  $('#tabtitle').textContent=TITLE[tab];
+  $('#tools').hidden=tab!=='attente';
+  let rows=by(tab);
+  if(tab==='achete')rows=rows.sort((a,b)=>b[1].buy-a[1].buy).slice(0,100);
   const s=$('#sort').value;let h='';
-  if(!pend.length)h='<div class="empty">Rien en attente. Passez en mode ajout et scannez un article.</div>';
-  else if(s==='f'){
-    const g=new Map();for(const p of pend){const k=p[1].f||'Fournisseur non renseigné';if(!g.has(k))g.set(k,[]);g.get(k).push(p)}
+  if(!rows.length)h='<div class="empty">'+EMPTY[tab]+'</div>';
+  else if(s==='f'&&tab!=='achete'){
+    const g=new Map();for(const p of rows){const k=(tab==='commande'&&p[1].cmdF)||p[1].f||'Fournisseur non renseigné';if(!g.has(k))g.set(k,[]);g.get(k).push(p)}
     for(const [k,arr] of [...g].sort((a,b)=>b[1].length-a[1].length)){
       arr.sort((a,b)=>a[1].n.localeCompare(b[1].n));
-      h+=`<div class="grp">${esc(k)}<span>${arr.length} art. · ≈ ${eur(arr.reduce((t,[,x])=>t+(x.pa||0),0))}</span></div>`+arr.map(([id,x])=>row(x,id)).join('');
+      h+=`<div class="grp">${esc(k)}<span>${arr.length} art.${tab==='attente'?' · ≈ '+eur(arr.reduce((t,[,x])=>t+(x.pa||0),0)):''}</span></div>`+arr.map(([id,x])=>row(x,id)).join('');
     }
   }else{
-    pend.sort(s==='a'?(a,b)=>a[1].add-b[1].add:(a,b)=>(b[1].miss||0)-(a[1].miss||0)||a[1].add-b[1].add);
-    h=pend.map(([id,x])=>row(x,id)).join('');
+    if(tab!=='achete')rows.sort(s==='m'&&tab==='attente'?(a,b)=>(b[1].miss||0)-(a[1].miss||0)||a[1].add-b[1].add:(a,b)=>stDate(a[1])-stDate(b[1]));
+    h=rows.map(([id,x])=>row(x,id)).join('');
   }
   $('#list').innerHTML=h;
-  const bought=[...LIST].filter(([,x])=>x.st==='achete').sort((a,b)=>b[1].buy-a[1].buy).slice(0,80);
-  $('#hl').innerHTML=bought.length?bought.map(([id,x])=>`<div class="it"><div><div class="n">${esc(x.n)}</div><div class="sub">acheté le ${day(x.buy)}${x.nb>1?' · '+x.nb+' achats au total':''}${x.f?' · '+esc(x.f):''}</div></div><div class="acts"><button data-a="back" data-id="${esc(id)}">Remettre</button></div></div>`).join(''):'<div class="empty">Aucun achat validé pour l\'instant.</div>';
 }
+function showItem(id){const x=LIST.get(id);if(!x)return;tab=x.st;openId=id;render();setTimeout(()=>{const el=document.getElementById('it-'+id);el&&el.scrollIntoView({block:'center',behavior:'smooth'})},50)}
 $('#sort').onchange=render;
+$('#tabs').onclick=e=>{const b=e.target.closest('button[data-tab]');if(!b)return;tab=b.dataset.tab;openId=null;render()};
 document.addEventListener('click',e=>{
+  const o=e.target.closest('[data-open]');
+  if(o&&!e.target.closest('.panel')){const id=o.dataset.open;openId=openId===id?null:id;render();return}
   const b=e.target.closest('button[data-a]');if(!b)return;const id=b.dataset.id,x=LIST.get(id);if(!x)return;const undo=snapshotUndo(id);
-  if(b.dataset.a==='buy'){put(id,{...x,st:'achete',buy:Date.now(),nb:(x.nb||0)+1});say('<b>'+esc(x.n)+'</b>Acheté.','ok',undo)}
-  if(b.dataset.a==='rm'){del(id);say('<b>'+esc(x.n)+'</b>Retiré de la liste.','warn',undo)}
-  if(b.dataset.a==='back'){put(id,{...x,st:'attente',add:Date.now(),sig:1});say('<b>'+esc(x.n)+'</b>Remis en attente.','ok',undo)}
+  const nm='<b>'+esc(x.n)+'</b>',now=Date.now();openId=null;
+  if(b.dataset.a==='buy'){put(id,{...x,st:'achete',buy:now,nb:(x.nb||0)+1,note:''});say(nm+'Disponible.','ok',undo)}
+  if(b.dataset.a==='cmd'){put(id,{...x,st:'commande',cmdAt:now,cmdF:x.cmdF||fresh(x).f||''});say(nm+'Passé en « Commande ». Il ne sera pas recommandé par erreur.','ok',undo)}
+  if(b.dataset.a==='rup'){put(id,{...x,st:'rupture',rupAt:now,rupEta:''});say(nm+'Passé en « Rupture ». Il vous sera signalé à relancer après '+LATE+' jours.','ok',undo)}
+  if(b.dataset.a==='rm'){del(id);say(nm+'Retiré.','warn',undo)}
+  if(b.dataset.a==='back'){put(id,{...x,st:'attente',add:now,sig:1,miss:0,note:''});say(nm+'Remis dans « Achat ».','ok',undo)}
+});
+document.addEventListener('change',e=>{
+  const i=e.target.closest('input[data-f]');if(!i)return;const id=i.dataset.id,x=LIST.get(id);if(!x)return;
+  const nx={...x,[i.dataset.f]:i.value.trim()};LIST.set(id,nx);saveList();
+  const el=document.getElementById('it-'+id),sub=el&&el.querySelector('.main .sub');
+  if(sub)sub.innerHTML=(nx.r?'Réf. '+esc(nx.r)+' · ':'')+info(fresh(nx))+(nx.note?' · <i>'+esc(nx.note)+'</i>':'');
+  say('Enregistré.','ok');
 });
 let armT;
 $('#endtour').onclick=()=>{
@@ -386,7 +460,7 @@ $('#endtour').onclick=()=>{
   if(!b.classList.contains('arm')){b.classList.add('arm');b.textContent='Confirmer : +1 « introuvable » sur tout ce qui reste';armT=setTimeout(()=>{b.classList.remove('arm');b.textContent='Fin de tournée : noter les non trouvés'},5000);return}
   clearTimeout(armT);b.classList.remove('arm');b.textContent='Fin de tournée : noter les non trouvés';
   let n=0;for(const [id,x] of [...LIST])if(x.st==='attente'){LIST.set(id,{...x,miss:(x.miss||0)+1,lastMiss:Date.now()});n++}
-  render();saveList();say(n+' article(s) restent en attente pour la prochaine tournée.','ok');
+  render();saveList();say(n+' article(s) restent dans « Achat » pour la prochaine tournée.','ok');
 };
 $('#copy').onclick=async()=>{
   const g=new Map();for(const [,x0] of LIST){const x=fresh(x0);if(x.st==='attente'){const k=x.f||'Autre';if(!g.has(k))g.set(k,[]);g.get(k).push(x)}}
